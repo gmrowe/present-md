@@ -1,0 +1,307 @@
+(ns markup.core-test
+  (:require
+   [clojure.test :refer [deftest testing is]]
+   [clojure.string :as str]
+   [markup.core :as core]))
+
+(deftest block-parser-test
+  (testing "An empty string adds nothing to the document"
+    (is (= core/new-doc
+           (core/parse-line core/new-doc ""))))
+
+  (testing "Unadorned text adds a paragraph child"
+    (is (= {:type :document
+            :children [{:type :paragraph
+                        :body "text"
+                        :open? true}]}
+           (core/parse-line core/new-doc "text"))))
+
+  (testing "A second line of unadorned text adds to open paragraph"
+    (is (= {:type :document
+            :children [{:type :paragraph
+                        :body "line 1\nline 2"
+                        :open? true}]}
+           (-> core/new-doc
+               (core/parse-line "line 1")
+               (core/parse-line "line 2")))))
+
+  (testing "An empty line closes the paragraph"
+    (is (= {:type :document
+            :children [{:type :paragraph
+                        :body "line 1\nline 2"
+                        :open? false}]}
+           (-> core/new-doc
+               (core/parse-line "line 1")
+               (core/parse-line "line 2")
+               (core/parse-line "")))))
+
+  (testing "Text separated by an empty line is a new paragraph"
+    (is (= {:type :document
+            :children [{:type :paragraph
+                        :body "paragraph 1"
+                        :open? false}
+
+                       {:type :paragraph
+                        :body "paragraph 2"
+                        :open? true}]}
+           (-> core/new-doc
+               (core/parse-line "paragraph 1")
+               (core/parse-line "")
+               (core/parse-line "paragraph 2")))))
+
+  (testing "Headings with levels 1-6 with space separator is allowed"
+    (doseq [n (range 1 (inc 6))
+            :let [hashes (apply str (repeat n "#"))
+                  body (str "heading " n)
+                  heading-str (str hashes " " body)]]
+      (testing (str "Level " n)
+        (is (= {:type :document
+                :children [{:type :heading
+                            :level n
+                            :open? false
+                            :body body}]}
+               (core/parse-line core/new-doc heading-str))))))
+
+  (testing "Headings with levels 1-6 with tab separator is allowed"
+    (doseq [n (range 1 (inc 6))
+            :let [hashes (apply str (repeat n "#"))
+                  body (str "heading " n)
+                  heading-str (str hashes \tab body)]]
+      (testing (str "Level " n)
+        (is (= {:type :document
+                :children [{:type :heading
+                            :level n
+                            :open? false
+                            :body body}]}
+               (core/parse-line core/new-doc heading-str))))))
+
+  (testing "A heading breaks up a paragraph"
+    (is (= {:type :document
+            :children [{:type :paragraph
+                        :body "paragraph 1"
+                        :open? false}
+
+                       {:type :heading
+                        :level 1
+                        :open? false
+                        :body "heading 1"}
+
+                       {:type :paragraph
+                        :body "paragraph 2"
+                        :open? true}]}
+           (-> core/new-doc
+               (core/parse-line "paragraph 1")
+               (core/parse-line "# heading 1")
+               (core/parse-line "paragraph 2")))))
+
+  (testing "Heading level 7 is not allowed"
+    (is (= :paragraph
+           (-> (core/parse-line core/new-doc "####### heading 7")
+               :children first :type))))
+
+  (testing "Headings require space or tab after hashes"
+    (is (= :paragraph
+           (-> (core/parse-line core/new-doc "######heading 6")
+               :children first :type))))
+
+  (testing "Leading spaces or tabs are ignored in heading content"
+    (let [heading-str "###   \t\t heading 3"]
+      (is (= {:type :document
+              :children [{:type :heading
+                          :level 3
+                          :open? false
+                          :body "heading 3"}]}
+             (core/parse-line core/new-doc heading-str)))))
+
+  (testing "Trailing spaces or tabs are ignored in heading content"
+    (let [heading-str "### heading 3   \t\t  "]
+      (is (= {:type :document
+              :children [{:type :heading
+                          :level 3
+                          :open? false
+                          :body "heading 3"}]}
+             (core/parse-line core/new-doc heading-str)))))
+
+  (testing "Headings can be empty"
+    (let [heading-str "###"]
+      (is (= {:type :document
+              :children [{:type :heading
+                          :level 3
+                          :open? false
+                          :body ""}]}
+             (core/parse-line core/new-doc heading-str)))))
+
+  (testing "Headings with only whitespace content are empty"
+    (let [heading-str "###  \t\t   "]
+      (is (= {:type :document
+              :children [{:type :heading
+                          :level 3
+                          :open? false
+                          :body ""}]}
+             (core/parse-line core/new-doc heading-str)))))
+
+  (testing "An unordered list can begin with a `-`"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? true
+                        :bullet-type \-
+                        :children [{:type :list-item
+                                    :open? true
+                                    :content-column 2
+                                    :children [{:type :paragraph
+                                                :body "list item"
+                                                :open? true}]}]}]}
+           (core/parse-line core/new-doc "- list item"))))
+
+  (testing "An unodered list can have more than one element"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? true
+                        :bullet-type \-
+                        :children [{:type :list-item
+                                    :open? false
+                                    :content-column 2
+                                    :children [{:type :paragraph
+                                                :body "list item 1"
+                                                :open? false}]}
+
+                                   {:type :list-item
+                                    :open? true
+                                    :content-column 2
+                                    :children [{:type :paragraph
+                                                :body "list item 2"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "- list item 1")
+               (core/parse-line "- list item 2")))))
+
+  (testing "A list element can span more than one line"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? true
+                        :bullet-type \-
+                        :children [{:type :list-item
+                                    :open? false
+                                    :content-column 2
+                                    :children [{:type :paragraph
+                                                :body "list item 1\ncontinues"
+                                                :open? false}]}
+
+                                   {:type :list-item
+                                    :open? true
+                                    :content-column 2
+                                    :children [{:type :paragraph
+                                                :body "list item 2"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "- list item 1")
+               (core/parse-line "  continues")
+               (core/parse-line "- list item 2")))))
+
+  (testing "An unordered list can begin with a `+`"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? true
+                        :bullet-type \+
+                        :children [{:type :list-item
+                                    :open? true
+                                    :content-column 2
+                                    :children [{:type :paragraph
+                                                :body "list item"
+                                                :open? true}]}]}]}
+           (core/parse-line core/new-doc "+ list item"))))
+
+  (testing "An unordered list can begin with a `*`"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? true
+                        :bullet-type \*
+                        :children [{:type :list-item
+                                    :content-column 2
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item"
+                                                :open? true}]}]}]}
+           (core/parse-line core/new-doc "* list item"))))
+
+  (testing "There must be at least one whitespace char after bullet list marker"
+    (is (= :paragraph
+           (-> (core/parse-line core/new-doc "+not a list item")
+               :children first :type))))
+
+  (testing "A tab can be the separator between bullet list marker and text"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? true
+                        :bullet-type \*
+                        :children [{:type :list-item
+                                    :content-column 2
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item"
+                                                :open? true}]}]}]}
+           (core/parse-line core/new-doc "*\tlist item"))))
+
+  (testing "A list item with a different bullet type starts a new list"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? false
+                        :bullet-type \*
+                        :children [{:type :list-item
+                                    :content-column 2
+                                    :open? false
+                                    :children [{:type :paragraph
+                                                :body "list 1"
+                                                :open? false}]}]}
+
+                       {:type :unordered-list
+                        :open? true
+                        :bullet-type \-
+                        :children [{:type :list-item
+                                    :content-column 2
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list 2"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "* list 1")
+               (core/parse-line "- list 2")))))
+
+  (testing "A list may contain blocks separated by a blank line"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? true
+                        :bullet-type \*
+                        :children [{:type :list-item
+                                    :content-column 2
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list 1"
+                                                :open? false}
+                                               {:type :paragraph
+                                                :body "continues"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "* list 1")
+               (core/parse-line "")
+               (core/parse-line "  continues")))))
+
+  (testing "Insufficient indetation after blank line interrupts list item"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? false
+                        :bullet-type \*
+                        :children [{:type :list-item
+                                    :open? false
+                                    :content-column 2
+                                    :children [{:type :paragraph
+                                                :body "list 1"
+                                                :open? false}]}]}
+                       {:type :paragraph
+                        :body "does not continue"
+                        :open? true}]}
+           (-> core/new-doc
+               (core/parse-line "* list 1")
+               (core/parse-line "")
+               (core/parse-line " does not continue")))))
+  )
