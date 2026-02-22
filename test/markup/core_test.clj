@@ -304,4 +304,178 @@
                (core/parse-line "* list 1")
                (core/parse-line "")
                (core/parse-line " does not continue")))))
-  )
+
+  (testing "An ordered list can begin with a `1.`"
+    (is (= {:type :document
+            :children [{:type :ordered-list
+                        :open? true
+                        :delimiter \.
+                        :start 1
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item"
+                                                :open? true}]}]}]}
+           (core/parse-line core/new-doc "1. list item"))))
+
+  (testing "An ordered list can have more than one list element"
+    (is (= {:type :document
+            :children [{:type :ordered-list
+                        :open? true
+                        :delimiter \.
+                        :start 1
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? false
+                                    :children [{:type :paragraph
+                                                :body "list item 1"
+                                                :open? false}]}
+                                   {:type :list-item
+                                    :content-column 3
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item 2"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "1. list item 1")
+               (core/parse-line "1. list item 2")))))
+
+  (testing "An the first number in an ordered list determines the list start"
+    (is (= {:type :document
+            :children [{:type :ordered-list
+                        :open? true
+                        :delimiter \.
+                        :start 2
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? false
+                                    :children [{:type :paragraph
+                                                :body "list item 1"
+                                                :open? false}]}
+                                   {:type :list-item
+                                    :content-column 3
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item 2"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "2. list item 1")
+               (core/parse-line "1. list item 2")))))
+
+  (testing "Ordered list items can span multiple lines"
+    (is (= {:type :document
+            :children [{:type :ordered-list
+                        :open? true
+                        :delimiter \.
+                        :start 2
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? false
+                                    :children [{:type :paragraph
+                                                :body "list item 1\ncontinues"
+                                                :open? false}]}
+                                   {:type :list-item
+                                    :content-column 3
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item 2"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "2. list item 1")
+               (core/parse-line "   continues")
+               (core/parse-line "1. list item 2")))))
+
+  (testing "Ordered list items can contain empty lines"
+    (is (= {:type :document
+            :children [{:type :ordered-list
+                        :open? true
+                        :delimiter \.
+                        :start 2
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? false
+                                    :children [{:type :paragraph
+                                                :body "list item 1"
+                                                :open? false}
+                                               {:type :paragraph
+                                                :body "continues"
+                                                :open? false}]}
+                                   {:type :list-item
+                                    :content-column 3
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item 2"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "2. list item 1")
+               (core/parse-line "")
+               (core/parse-line "   continues")
+               (core/parse-line "1. list item 2")))))
+
+  (testing "Insufficient indetation after blank line interrupts ordered list item"
+    (is (= {:type :document
+            :children [{:type :ordered-list
+                        :open? false
+                        :delimiter \.
+                        :start 1
+                        :children [{:type :list-item
+                                    :open? false
+                                    :content-column 3
+                                    :children [{:type :paragraph
+                                                :body "list 1"
+                                                :open? false}]}]}
+                       {:type :paragraph
+                        :body "does not continue"
+                        :open? true}]}
+           (-> core/new-doc
+               (core/parse-line "1. list 1")
+               (core/parse-line "")
+               (core/parse-line " does not continue")))))
+
+  (testing "An ordered list cannot begin with a negative number"
+    (is (= {:type :document
+            :children [{:type :paragraph
+                        :body "-1. list item"
+                        :open? true}]}
+           (core/parse-line core/new-doc "-1. list item"))))
+
+  (testing "An ordered list can use `)` as a separator char"
+    (is (= {:type :document
+            :children [{:type :ordered-list
+                        :open? true
+                        :delimiter \)
+                        :start 1
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item"
+                                                :open? true}]}]}]}
+           (core/parse-line core/new-doc "1) list item"))))
+
+  #_(testing "A different delimiter starts a new list"
+    (is (= {:type :document
+            :children [{:type :ordered-list
+                        :open? false
+                        :delimiter \.
+                        :start 1
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? false
+                                    :children [{:type :paragraph
+                                                :body "list item 1"
+                                                :open? false}]}]}
+                       {:type :ordered-list
+                        :open? true
+                        :delimiter \)
+                        :start 1
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list item 1"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "1. list item 1")
+               (core/parse-line "1) list item 2"))))))

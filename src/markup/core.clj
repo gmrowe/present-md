@@ -5,7 +5,7 @@
    [clojure.zip :as zip]
    [ring.adapter.jetty :refer [run-jetty]]))
 
-(def container-types #{:document :list-item :unordered-list})
+(def container-types #{:document :list-item :unordered-list :ordered-list})
 
 (defn container?
   [node]
@@ -21,7 +21,7 @@
    :open? true
    :body (str/trim text)})
 
-(defn ast-zip
+(defn doc-zip
   [root]
   (zip/zipper
    container?
@@ -59,7 +59,7 @@
 
 (defn close-last-child
   [node]
-  (-> (ast-zip node)
+  (-> (doc-zip node)
       zip/down
       zip/rightmost
       (zip/edit assoc :open? false)
@@ -71,10 +71,23 @@
     (last-child-open? doc) close-last-child
     :always                (update :children conj (heading text))))
 
+
+(def unordered-list-pattern #"([-+*])(\s+)(.*)")
+
+(defn unordered-list-item?
+  [text]
+  (some? (re-matches unordered-list-pattern text)))
+
+(def ordered-list-pattern #"(\d+)([\.\)])(\s*)(.*)")
+
+(defn ordered-list-item?
+  [text]
+  (some? (re-matches ordered-list-pattern text)))
+
 (defn list-item?
   [text]
-  (and (#{\- \+ \*} (first text))
-       (#{\space \tab} (second text))))
+  (or (unordered-list-item? text)
+      (ordered-list-item? text)))
 
 (defn count-leading-whitespace
   [s]
@@ -82,14 +95,19 @@
 
 (defn li-content-column
   [text]
-  (inc (count-leading-whitespace (subs text 1))))
+  (if (unordered-list-item? text)
+    (let [[_ bullet spaces] (re-matches unordered-list-pattern text)]
+      (+ (count bullet) (count spaces)))
+    (let [[_ digits sep spaces] (re-matches ordered-list-pattern text)]
+      (+ (count digits) (count sep) (count spaces)))))
 
 (defn list-item
-  [text]
-  {:type :list-item
-   :open? true
-   :content-column (li-content-column text)
-   :children [(paragraph (subs text 1))]})
+  ([text]
+   (let [content-start (li-content-column text)]
+     {:type :list-item
+      :open? true
+      :content-column content-start
+      :children [(paragraph (subs text content-start))]})))
 
 (defn unordered-list
   [text]
@@ -98,12 +116,22 @@
    :bullet-type (first text)
    :children [(list-item text)]})
 
+(defn ordered-list
+  [text]
+  (let [[_ num sep]
+        (re-matches ordered-list-pattern text)]
+    {:type :ordered-list
+     :open? true
+     :delimiter (first sep)
+     :start (parse-long num)
+     :children [(list-item text)]}))
+
 ;; TODO: Update this so that it  never returns nil,
 ;;       If no child nodes are open then return root document
-(defn- find-deepest-open-loc
+(defn find-deepest-open-loc
   "Returns zipper location of the deepest open block, or nil if none exists."
   [doc]
-  (loop [loc (-> (ast-zip doc) zip/down zip/rightmost)]
+  (loop [loc (-> (doc-zip doc) zip/down zip/rightmost)]
     (when (and loc (:open? (zip/node loc)))
       (let [node (zip/node loc)]
         (when (:open? node)
@@ -134,24 +162,41 @@
       (zip/edit update :children conj node)
       (zip/root)))
 
+(defn delimeter
+  [text]
+  (when-let [[_ _ sep] (re-matches ordered-list-pattern text)]
+    (first sep)))
+
+(defn bullet-type
+  [text]
+  (when-let [[_ bullet] (re-matches unordered-list-pattern text)]
+    (first bullet)))
+
 (defn parse-list-item
   [doc line]
   (let [open-block (get-deepest-open-block doc)
-        open-block-type (:type open-block)]
+        open-block-type (:type open-block)
+        line-item-type (if (unordered-list-item? line)
+                         :unordered-list
+                         :ordered-list)]
     (cond
       (or (= open-block-type :list-item)
           (= open-block-type :paragraph)
-          (and (= open-block-type :unordered-list)
-               (not= (first line) (:bullet-type open-block))))
+          (and (= open-block-type line-item-type :unordered-list)
+               (not= (bullet-type line) (:bullet-type open-block)))
+          (and (= open-block-type line-item-type :ordered-list)
+               (not= (delimeter line) (:delimiter open-block))))
       (-> doc
           close-deepest-open-block
-          (parse-list-item line))
+          (recur line))
 
-      (= open-block-type :unordered-list)
+      (#{:unordered-list :ordered-list} open-block-type)
       (add-child doc (list-item line))
 
       :else
-      (update doc :children conj (unordered-list line)))))
+      (if (unordered-list-item? line)
+        (update doc :children conj (unordered-list line))
+        (update doc :children conj (ordered-list line))))))
 
 (defn handle-blank-line
   [doc]
