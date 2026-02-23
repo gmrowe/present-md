@@ -158,9 +158,11 @@
 
 (defn add-child
   [doc node]
-  (-> (find-deepest-open-loc doc)
-      (zip/edit update :children conj node)
-      (zip/root)))
+  (if-let [loc (find-deepest-open-loc doc)]
+    (-> loc
+        (zip/edit update :children conj node)
+        (zip/root))
+    (update doc :children conj node)))
 
 (defn delimeter
   [text]
@@ -195,8 +197,8 @@
 
       :else
       (if (unordered-list-item? line)
-        (update doc :children conj (unordered-list line))
-        (update doc :children conj (ordered-list line))))))
+        (add-child doc (unordered-list line))
+        (add-child doc (ordered-list line))))))
 
 (defn handle-blank-line
   [doc]
@@ -233,7 +235,8 @@
 
       ;; There are no open child blocks. We start a new paragraph at the root
       :else
-      (update doc :children conj (paragraph line)))))
+      (add-child doc (paragraph line)))))
+
 
 (defn parse-line
   [doc line]
