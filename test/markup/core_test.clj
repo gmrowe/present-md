@@ -454,28 +454,108 @@
                                                 :open? true}]}]}]}
            (core/parse-line core/new-doc "1) list item"))))
 
-  #_(testing "A different delimiter starts a new list"
-    (is (= {:type :document
-            :children [{:type :ordered-list
-                        :open? false
-                        :delimiter \.
-                        :start 1
-                        :children [{:type :list-item
-                                    :content-column 3
-                                    :open? false
-                                    :children [{:type :paragraph
-                                                :body "list item 1"
-                                                :open? false}]}]}
-                       {:type :ordered-list
-                        :open? true
-                        :delimiter \)
-                        :start 1
-                        :children [{:type :list-item
-                                    :content-column 3
-                                    :open? true
-                                    :children [{:type :paragraph
-                                                :body "list item 1"
-                                                :open? true}]}]}]}
-           (-> core/new-doc
+  (testing "A different delimiter starts a new list"
+    (is (=  {:type :document
+             :children [{:type :ordered-list
+                         :open? false
+                         :delimiter \.
+                         :start 1
+                         :children [{:type :list-item
+                                     :content-column 3
+                                     :open? false
+                                     :children [{:type :paragraph
+                                                 :body "list item 1"
+                                                 :open? false}]}]}
+                        {:type :ordered-list
+                         :open? true
+                         :delimiter \)
+                         :start 1
+                         :children [{:type :list-item
+                                     :content-column 3
+                                     :open? true
+                                     :children [{:type :paragraph
+                                                 :body "list item 1"
+                                                 :open? true}]}]}]}
+            (-> core/new-doc
                (core/parse-line "1. list item 1")
-               (core/parse-line "1) list item 2"))))))
+               (core/parse-line "1) list item 1")))))
+
+  (testing "Thematic break can be formed from"
+    (testing "three `-`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "---"))))
+
+    (testing "three `*`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "***"))))
+
+    (testing "three `_`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "___")))))
+
+  (testing "More than 3 characters can be used"
+    (testing "many `-`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "---------------------"))))
+
+    (testing "many `*`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "*********************"))))
+
+    (testing "many `_`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "_____________________")))))
+
+  (testing "A thematic break can have spaces between the chars"
+    (testing "with `-`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "- - -"))))
+
+    (testing "with `*`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "* * *"))))
+
+    (testing "with `_`"
+      (is (= {:type :document
+              :children [{:type :thematic-break}]}
+             (core/parse-line core/new-doc "_ _ _")))))
+
+  (testing "No other characters can occur in thematic break string"
+    (testing "at the beginning"
+      (is (not= :thematic-break
+                (-> (core/parse-line core/new-doc "*--------")
+                    :children
+                    first
+                    :type))))
+
+    (testing "at the end"
+      (is (not= :thematic-break
+                (-> (core/parse-line core/new-doc "--------*")
+                    :children
+                    first
+                    :type))))
+
+    (testing "in the middle"
+      (is (not= :thematic-break
+                (-> (core/parse-line core/new-doc "----*----")
+                    :children
+                    first
+                    :type)))))
+
+  (testing "Encountering a thematic break `---` closes all open blocks"
+      (is (= {:type :document
+              :children [{:type :paragraph
+                          :body "text"
+                          :open? false}
+                         {:type :thematic-break}]}
+             (-> core/new-doc
+                 (core/parse-line "text")
+                 (core/parse-line "---"))))))

@@ -237,23 +237,35 @@
       :else
       (add-child doc (paragraph line)))))
 
+(defn close-all-open-blocks
+  [doc]
+  (loop [doc doc]
+    (if (:open? (get-deepest-open-block doc))
+      (recur (close-deepest-open-block doc))
+      doc)))
+
+(defn thematic-break?
+  [line]
+  (let [line (str/replace line " " "")]
+    (and (every? #(= % (first line)) (rest line))
+         (or (str/starts-with? line "---")
+             (str/starts-with? line "***")
+             (str/starts-with? line "___")))))
+
+(defn handle-thematic-break
+  [doc]
+  (-> doc
+      close-all-open-blocks
+      (add-child {:type :thematic-break})))
 
 (defn parse-line
   [doc line]
   (cond
-    (str/blank? line)
-    (handle-blank-line doc)
-
-    (list-item? line)
-    (parse-list-item doc line)
-
-    (heading? line)
-    (parse-heading doc line)
-
-    ;; If a non-empty line is not a heading or the start
-    ;; of a list item it is a paragraph
-    :else
-    (parse-paragraph doc line)))
+    (str/blank? line)      (handle-blank-line doc)
+    (thematic-break? line) (handle-thematic-break doc)
+    (list-item? line)      (parse-list-item doc line)
+    (heading? line)        (parse-heading doc line)
+    :else                  (parse-paragraph doc line)))
 
 (defn wrap-html
   [content]
