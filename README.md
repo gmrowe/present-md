@@ -1,4 +1,4 @@
-# Markup
+# present-md
 
 A markdown presentation viewer in Clojure.
 
