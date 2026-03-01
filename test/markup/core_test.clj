@@ -4,6 +4,15 @@
    [clojure.string :as str]
    [markup.core :as core]))
 
+(defn paragraph [body & {:keys [open?] :or {open? true}}]
+  {:type :paragraph :body body :open? open?})
+
+(defn list-item [content-column children & {:keys [open?] :or {open? true}}]
+  {:type :list-item :open? open? :content-column content-column :children children})
+
+(defn unordered-list [bullet-type children & {:keys [open?] :or {open? true}}]
+  {:type :unordered-list :open? open? :bullet-type bullet-type :children children})
+
 (deftest block-parser-test
   (testing "An empty string adds nothing to the document"
     (is (= core/new-doc
@@ -341,6 +350,32 @@
                (core/parse-line "1. list item 1")
                (core/parse-line "1. list item 2")))))
 
+  (testing "Encountering an ordered list item ends an unordered list"
+    (is (= {:type :document
+            :children [{:type :unordered-list
+                        :open? false
+                        :bullet-type \*
+                        :children [{:type :list-item
+                                    :content-column 2
+                                    :open? false
+                                    :children [{:type :paragraph
+                                                :body "list 1"
+                                                :open? false}]}]}
+
+                       {:type :ordered-list
+                        :open? true
+                        :delimiter \.
+                        :start 1
+                        :children [{:type :list-item
+                                    :content-column 3
+                                    :open? true
+                                    :children [{:type :paragraph
+                                                :body "list 2"
+                                                :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "* list 1")
+               (core/parse-line "1. list 2")))))
+
   (testing "An the first number in an ordered list determines the list start"
     (is (= {:type :document
             :children [{:type :ordered-list
@@ -413,7 +448,7 @@
                (core/parse-line "   continues")
                (core/parse-line "1. list item 2")))))
 
-  (testing "Insufficient indetation after blank line interrupts ordered list item"
+  (testing "Insufficient indentation after blank line interrupts ordered list item"
     (is (= {:type :document
             :children [{:type :ordered-list
                         :open? false
@@ -477,8 +512,8 @@
                                                  :body "list item 1"
                                                  :open? true}]}]}]}
             (-> core/new-doc
-               (core/parse-line "1. list item 1")
-               (core/parse-line "1) list item 1")))))
+                (core/parse-line "1. list item 1")
+                (core/parse-line "1) list item 1")))))
 
   (testing "Thematic break can be formed from"
     (testing "three `-`"
@@ -551,11 +586,180 @@
                     :type)))))
 
   (testing "Encountering a thematic break `---` closes all open blocks"
-      (is (= {:type :document
-              :children [{:type :paragraph
-                          :body "text"
-                          :open? false}
-                         {:type :thematic-break}]}
-             (-> core/new-doc
-                 (core/parse-line "text")
-                 (core/parse-line "---"))))))
+    (is (= {:type :document
+            :children [{:type :paragraph
+                        :body "text"
+                        :open? false}
+                       {:type :thematic-break}]}
+           (-> core/new-doc
+               (core/parse-line "text")
+               (core/parse-line "---")))))
+
+  (testing "A nested unordered list appears as a child of the parent list item"
+    (is (= {:type :document
+            :children
+            [{:type :unordered-list
+              :open? true
+              :bullet-type \-
+              :children
+              [{:type :list-item
+                :open? true
+                :content-column 2
+                :children
+                [{:type :paragraph
+                  :body "top level"
+                  :open? false}
+                 {:type :unordered-list
+                  :open? true
+                  :bullet-type \-
+                  :children
+                  [{:type :list-item
+                    :open? true
+                    :content-column 4
+                    :children
+                    [{:type :paragraph
+                      :body "nested"
+                      :open? true}]}]}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "- top level")
+               (core/parse-line "  - nested")))))
+
+  (testing "A nested unordered list can have a different bullet type than its parent"
+    (is (= {:type :document
+            :children
+            [{:type :unordered-list
+              :open? true
+              :bullet-type \-
+              :children
+              [{:type :list-item
+                :open? true
+                :content-column 2
+                :children
+                [{:type :paragraph
+                  :body "top level"
+                  :open? false}
+                 {:type :unordered-list
+                  :open? true
+                  :bullet-type \*
+                  :children
+                  [{:type :list-item
+                    :open? true
+                    :content-column 4
+                    :children
+                    [{:type :paragraph
+                      :body "nested"
+                      :open? true}]}]}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "- top level")
+               (core/parse-line "  * nested")))))
+
+  (testing "A nested ordered list can appear inside an unordered list"
+    (is (= {:type :document
+            :children
+            [{:type :unordered-list
+              :open? true
+              :bullet-type \-
+              :children
+              [{:type :list-item
+                :open? true
+                :content-column 2
+                :children
+                [{:type :paragraph
+                  :body "top level"
+                  :open? false}
+                 {:type :ordered-list
+                  :open? true
+                  :delimiter \)
+                  :start 1
+                  :children
+                  [{:type :list-item
+                    :open? true
+                    :content-column 5
+                    :children
+                    [{:type :paragraph
+                      :body "ordered nested"
+                      :open? true}]}]}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "- top level")
+               (core/parse-line "  1) ordered nested")))))
+
+  (testing "A sublist does not end the top level list"
+    (is (= {:type :document
+            :children
+            [{:type :unordered-list
+              :open? true
+              :bullet-type \-
+              :children
+              [{:type :list-item
+                :open? false
+                :content-column 2
+                :children
+                [{:type :paragraph
+                  :body "top line 1"
+                  :open? false}
+                 {:type :ordered-list
+                  :open? false
+                  :delimiter \.
+                  :start 1
+                  :children
+                  [{:type :list-item
+                    :open? false
+                    :content-column 5
+                    :children
+                    [{:type :paragraph
+                      :body "nested 1"
+                      :open? false}]}]}]}
+               {:type :list-item
+                :open? true
+                :content-column 2
+                :children [{:type :paragraph
+                            :body "top line 2"
+                            :open? true}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "- top line 1")
+               (core/parse-line "  1. nested 1")
+               (core/parse-line "- top line 2")))))
+
+  (testing "Sublists can be arbitrarily deeply nested"
+    (is (= {:type :document,
+            :children
+            [{:type :unordered-list,
+              :open? true,
+              :bullet-type \-,
+              :children
+              [{:type :list-item,
+                :open? false,
+                :content-column 2,
+                :children
+                [{:type :paragraph, :open? false, :body "level 0"}
+                 {:type :unordered-list,
+                  :open? false,
+                  :bullet-type \*,
+                  :children
+                  [{:type :list-item,
+                    :open? false,
+                    :content-column 4,
+                    :children
+                    [{:type :paragraph, :open? false, :body "sub level 1"}
+                     {:type :ordered-list,
+                      :open? false,
+                      :delimiter \.,
+                      :start 1,
+                      :children
+                      [{:type :list-item,
+                        :open? false,
+                        :content-column 7,
+                        :children
+                        [{:type :paragraph,
+                          :open? false,
+                          :body "sub level 2"}]}]}]}]}]}
+               {:type :list-item,
+                :open? true,
+                :content-column 2,
+                :children
+                [{:type :paragraph, :open? true, :body "back to level 0"}]}]}]}
+           (-> core/new-doc
+               (core/parse-line "- level 0")
+               (core/parse-line "  * sub level 1")
+               (core/parse-line "    1. sub level 2")
+               (core/parse-line "- back to level 0"))))))

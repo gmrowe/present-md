@@ -68,17 +68,20 @@
 (defn parse-heading
   [doc text]
   (cond-> doc
-    (last-child-open? doc) close-last-child
-    :always                (update :children conj (heading text))))
+    (last-child-open? doc)
+    close-last-child
+
+    :always
+    (update :children conj (heading text))))
 
 
-(def unordered-list-pattern #"([-+*])(\s+)(.*)")
+(def unordered-list-pattern #"(\s*)([-+*])(\s+)(.*)")
 
 (defn unordered-list-item?
   [text]
   (some? (re-matches unordered-list-pattern text)))
 
-(def ordered-list-pattern #"(\d+)([\.\)])(\s*)(.*)")
+(def ordered-list-pattern #"(\s*)(\d+)([\.\)])(\s*)(.*)")
 
 (defn ordered-list-item?
   [text]
@@ -89,21 +92,31 @@
   (or (unordered-list-item? text)
       (ordered-list-item? text)))
 
-(defn count-leading-whitespace
-  [s]
-  (count (take-while #(Character/isWhitespace %) s)))
+(defn delimeter
+  [text]
+  (when-let [[_ _ _ sep] (re-matches ordered-list-pattern text)]
+    (first sep)))
 
-(defn li-content-column
+(defn bullet-type
+  [text]
+  (when-let [[_ _ bullet] (re-matches unordered-list-pattern text)]
+    (first bullet)))
+
+(defn content-column
   [text]
   (if (unordered-list-item? text)
-    (let [[_ bullet spaces] (re-matches unordered-list-pattern text)]
-      (+ (count bullet) (count spaces)))
-    (let [[_ digits sep spaces] (re-matches ordered-list-pattern text)]
-      (+ (count digits) (count sep) (count spaces)))))
+    (let [[_ leading bullet spaces] (re-matches unordered-list-pattern text)]
+      (+ (count leading) (count bullet) (count spaces)))
+    (let [[_ leading digits sep spaces] (re-matches ordered-list-pattern text)]
+      (+ (count leading) (count digits) (count sep) (count spaces)))))
+
+(defn leading-whitespace
+  [text]
+  (count (take-while #(Character/isWhitespace %) text)))
 
 (defn list-item
   ([text]
-   (let [content-start (li-content-column text)]
+   (let [content-start (content-column text)]
      {:type :list-item
       :open? true
       :content-column content-start
@@ -113,16 +126,16 @@
   [text]
   {:type :unordered-list
    :open? true
-   :bullet-type (first text)
+   :bullet-type (bullet-type text)
    :children [(list-item text)]})
 
 (defn ordered-list
   [text]
-  (let [[_ num sep]
+  (let [[_ _ num sep]
         (re-matches ordered-list-pattern text)]
     {:type :ordered-list
      :open? true
-     :delimiter (first sep)
+     :delimiter (delimeter text)
      :start (parse-long num)
      :children [(list-item text)]}))
 
@@ -164,41 +177,35 @@
         (zip/root))
     (update doc :children conj node)))
 
-(defn delimeter
-  [text]
-  (when-let [[_ _ sep] (re-matches ordered-list-pattern text)]
-    (first sep)))
-
-(defn bullet-type
-  [text]
-  (when-let [[_ bullet] (re-matches unordered-list-pattern text)]
-    (first bullet)))
+(defn new-list [line]
+  (if (unordered-list-item? line)
+    (unordered-list line)
+    (ordered-list line)))
 
 (defn parse-list-item
   [doc line]
-  (let [open-block (get-deepest-open-block doc)
-        open-block-type (:type open-block)
-        line-item-type (if (unordered-list-item? line)
-                         :unordered-list
-                         :ordered-list)]
+  (let [open-block           (get-deepest-open-block doc)
+        open-block-type      (:type open-block)
+        open-block-is-list?  (#{:unordered-list :ordered-list} open-block-type)
+        line-item-type       (if (unordered-list-item? line) :unordered-list :ordered-list)
+        starts-sublist?      (and (= open-block-type :list-item)
+                                  (= (:content-column open-block) (leading-whitespace line)))
+        different-bullet?    (and (= open-block-type line-item-type :unordered-list)
+                                  (not= (bullet-type line) (:bullet-type open-block)))
+        different-delimiter? (and (= open-block-type line-item-type :ordered-list)
+                                  (not= (delimeter line) (:delimiter open-block)))
+        different-list-type? (and open-block-is-list?
+                                  (not= line-item-type open-block-type))
+        needs-close?         (or (= open-block-type :list-item)
+                                 (= open-block-type :paragraph)
+                                 different-bullet?
+                                 different-list-type?
+                                 different-delimiter?)]
     (cond
-      (or (= open-block-type :list-item)
-          (= open-block-type :paragraph)
-          (and (= open-block-type line-item-type :unordered-list)
-               (not= (bullet-type line) (:bullet-type open-block)))
-          (and (= open-block-type line-item-type :ordered-list)
-               (not= (delimeter line) (:delimiter open-block))))
-      (-> doc
-          close-deepest-open-block
-          (recur line))
-
-      (#{:unordered-list :ordered-list} open-block-type)
-      (add-child doc (list-item line))
-
-      :else
-      (if (unordered-list-item? line)
-        (add-child doc (unordered-list line))
-        (add-child doc (ordered-list line))))))
+      starts-sublist?     (add-child doc (new-list line))
+      needs-close?        (-> doc close-deepest-open-block (recur line))
+      open-block-is-list? (add-child doc (list-item line))
+      :else               (add-child doc (new-list line)))))
 
 (defn handle-blank-line
   [doc]
@@ -211,7 +218,7 @@
   (let [open-block (get-deepest-open-block doc)
         open-list-item? (= :list-item (:type open-block))
         line-indented-as-list? (= (:content-column open-block)
-                                  (count-leading-whitespace line))]
+                                  (leading-whitespace line))]
     (cond
       ;; If the deepest open block is a list-item, and the current line
       ;; is indented at the same level as the list, add this line
